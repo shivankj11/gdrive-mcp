@@ -91,6 +91,8 @@ pub trait GoogleApi: Send + Sync {
         params: &[(String, String)],
         fields: &str,
     ) -> Result<Value>;
+    /// `files.create` with metadata only (no media), e.g. a folder.
+    async fn drive_files_create(&self, metadata: &Value, fields: &str) -> Result<Value>;
     async fn drive_files_create_media(
         &self,
         metadata: &Value,
@@ -520,6 +522,10 @@ fn drive_files_update_query<'a>(params: &'a [(String, String)], fields: &str) ->
     query
 }
 
+fn drive_files_create_query(fields: &str) -> Vec<(&'static str, String)> {
+    q(vec![("fields", fields.to_string()), ("supportsAllDrives", "true".into())])
+}
+
 /// `files.create` and `files.update` with media, both through the multipart upload endpoint.
 fn drive_upload_query(fields: &str) -> Vec<(&'static str, String)> {
     q(vec![
@@ -645,6 +651,11 @@ impl GoogleApi for GoogleClient {
     ) -> Result<Value> {
         let query = drive_files_update_query(params, fields);
         self.json(Method::PATCH, &format!("{DRIVE}/files/{}", seg(file_id)), &query, Some(body)).await
+    }
+
+    async fn drive_files_create(&self, metadata: &Value, fields: &str) -> Result<Value> {
+        self.json(Method::POST, &format!("{DRIVE}/files"), &drive_files_create_query(fields), Some(metadata))
+            .await
     }
 
     async fn drive_files_create_media(
@@ -1079,6 +1090,7 @@ mod tests {
             ),
             ("drive_get_media", drive_get_media_query(), OptIn::Required),
             ("drive_files_update", drive_files_update_query(&[], "id,name"), OptIn::Required),
+            ("drive_files_create", drive_files_create_query("id,name"), OptIn::Required),
             ("drive_files_create_media", drive_upload_query("id,name"), OptIn::Required),
             ("drive_files_update_media", drive_upload_query("id,name"), OptIn::Required),
             // Methods with no such parameter: `files.export` is the documented exception, and

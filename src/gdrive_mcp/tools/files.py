@@ -206,6 +206,20 @@ def import_powerpoint_as_slides(source_path: str, name: str | None = None, paren
 
 
 @api_errors
+def create_folder(name: str, parent: str | None = None) -> dict:
+    """Create a new Drive folder named `name`, inside `parent` (a folder URL or ID) or in My Drive root.
+
+    Always creates a new folder; Drive allows duplicate names, so it does not reuse one that
+    already exists. Returns the new folder's id and url, usable as `parent` for other tools.
+    """
+    body: dict = {"name": name, "mimeType": "application/vnd.google-apps.folder"}
+    if parent:
+        body["parents"] = [parse_ref(parent).id]
+    f = drive().files().create(body=body, fields="id,name,webViewLink", supportsAllDrives=True).execute()
+    return {"id": f["id"], "name": f["name"], "url": f.get("webViewLink")}
+
+
+@api_errors
 def move_file(item: str, parent: str, confirm: bool = False) -> dict:
     """Move a file (item) into a different folder (parent). Requires confirm=true."""
     ref = parse_ref(item)
@@ -265,6 +279,7 @@ _TOOLS = (
     upload_file,
     import_excel_as_sheet,
     import_powerpoint_as_slides,
+    create_folder,
     move_file,
     rename_file,
     export_file,

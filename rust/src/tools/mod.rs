@@ -262,6 +262,9 @@ pub mod testing {
                 json!({"file_id": file_id, "body": body, "params": params, "fields": fields}),
             )
         }
+        async fn drive_files_create(&self, metadata: &Value, fields: &str) -> Result<Value> {
+            self.take("drive_files_create", json!({"metadata": metadata, "fields": fields}))
+        }
         async fn drive_files_create_media(
             &self,
             metadata: &Value,
@@ -472,7 +475,7 @@ mod tests {
     #[test]
     fn every_tool_forbids_unknown_arguments_and_names_itself() {
         let defs = all_defs();
-        assert_eq!(defs.len(), 49, "tool count should match the Python server");
+        assert_eq!(defs.len(), 50, "tool count should match the Python server");
         let mut seen = std::collections::HashSet::new();
         for d in &defs {
             assert!(seen.insert(d.name), "duplicate tool name {}", d.name);

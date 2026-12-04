@@ -61,6 +61,9 @@ impl GoogleApi for OfflineApi {
     ) -> ToolResult<Value> {
         offline!()
     }
+    async fn drive_files_create(&self, _: &Value, _: &str) -> ToolResult<Value> {
+        offline!()
+    }
     async fn drive_files_create_media(&self, _: &Value, _: &str, _: Vec<u8>, _: &str) -> ToolResult<Value> {
         offline!()
     }
@@ -300,7 +303,7 @@ const AN_ID: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 #[tokio::test]
 async fn every_tool_is_registered_with_the_right_annotations() {
     let tools = list_tools().await;
-    assert_eq!(tools.len(), 49);
+    assert_eq!(tools.len(), 50);
     assert_eq!(find(&tools, "read_sheet").annotations.as_ref().unwrap().read_only_hint, Some(true));
     assert_eq!(find(&tools, "delete_rows").annotations.as_ref().unwrap().destructive_hint, Some(true));
     for additive in ["append_text", "create_document", "insert_table"] {

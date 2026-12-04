@@ -81,6 +81,7 @@ Calendar writes default to `send_updates=none`; callers must explicitly select `
 - **`upload_file`**ᶜ — create a new file, or replace an existing file's content (replace is gated).
 - **`import_excel_as_sheet`** — upload an Excel file (`.xlsx` / `.xls`) from the sandbox and convert it to a native Google Sheet (always a new file).
 - **`import_powerpoint_as_slides`** — upload a PowerPoint file (`.pptx` / `.ppt`) from the sandbox and convert it to a native Google Slides presentation (always a new file).
+- **`create_folder`** — create a new folder in My Drive root or inside a `parent` folder (always a new folder; duplicate names are allowed).
 - **`move_file`**ᶜ — move a file into a `parent` folder.
 - **`rename_file`**ᶜ — rename a file.
 - **`export_file`** — export a Google-native file to pdf / docx / xlsx / pptx / csv / txt / md / html.
@@ -126,7 +127,7 @@ claude mcp add gdrive -- uv run --directory /path/to/gdrive-mcp gdrive-mcp serve
 
 ## Rust implementation (`rust/`)
 
-`rust/` holds a second, self-contained implementation of the same server — same 49 tools, same
+`rust/` holds a second, self-contained implementation of the same server — same 50 tools, same
 argument names, same result shapes, same confirm/dry-run/locator/gate semantics — as a single
 static binary with no Python runtime. The two are interchangeable: they read the **same**
 `~/.config/gdrive-mcp/oauth_client.json` and write the **same** `token.json` (byte-compatible with

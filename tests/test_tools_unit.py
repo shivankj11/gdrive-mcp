@@ -1312,3 +1312,44 @@ def test_import_powerpoint_source_escaping_the_sandbox_is_rejected(monkeypatch, 
     with pytest.raises(RuntimeError, match="must be inside the files dir"):
         files_mod.import_powerpoint_as_slides("../../secret.pptx")
     assert not svc.files.return_value.create.called
+
+
+# ---- create_folder ---------------------------------------------------------------------
+
+_FOLDER_MIME = "application/vnd.google-apps.folder"
+
+
+def _folder_svc():
+    svc = MagicMock()
+    svc.files.return_value.create.return_value.execute.return_value = {
+        "id": "F", "name": "Reports", "webViewLink": "u",
+    }
+    return svc
+
+
+def test_create_folder_creates_a_folder_typed_file_in_my_drive_root(monkeypatch):
+    svc = _folder_svc()
+    monkeypatch.setattr(files_mod, "drive", lambda: svc)
+    out = files_mod.create_folder("Reports")
+    kwargs = svc.files.return_value.create.call_args.kwargs
+    # The folder mimeType is what makes this a folder; no parents means My Drive root.
+    assert kwargs["body"] == {"name": "Reports", "mimeType": _FOLDER_MIME}
+    assert "media_body" not in kwargs
+    assert kwargs["supportsAllDrives"] is True
+    assert out == {"id": "F", "name": "Reports", "url": "u"}
+
+
+def test_create_folder_resolves_a_parent_folder_url_to_its_id(monkeypatch):
+    svc = _folder_svc()
+    monkeypatch.setattr(files_mod, "drive", lambda: svc)
+    files_mod.create_folder("Reports", parent="https://drive.google.com/drive/folders/" + "B" * 30)
+    kwargs = svc.files.return_value.create.call_args.kwargs
+    assert kwargs["body"] == {"name": "Reports", "mimeType": _FOLDER_MIME, "parents": ["B" * 30]}
+
+
+def test_create_folder_rejects_an_unparseable_parent_before_any_drive_call(monkeypatch):
+    svc = _folder_svc()
+    monkeypatch.setattr(files_mod, "drive", lambda: svc)
+    with pytest.raises(ValueError, match="could not parse a Drive ID"):
+        files_mod.create_folder("Reports", parent="not a folder")
+    assert not svc.files.return_value.create.called

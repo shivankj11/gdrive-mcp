@@ -306,6 +306,25 @@ async fn import_powerpoint_as_slides(api: &dyn GoogleApi, args: &Args) -> Result
     .into())
 }
 
+async fn create_folder(api: &dyn GoogleApi, args: &Args) -> Result<ToolOutput> {
+    let name = args.req_str("name")?;
+    let parent = nonempty(args.opt_str("parent")?);
+
+    let mut body = json!({"name": name, "mimeType": "application/vnd.google-apps.folder"});
+    if let Some(parent) = parent {
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("parents".to_string(), json!([parse_ref(&parent)?.id]));
+        }
+    }
+    let f = api.drive_files_create(&body, "id,name,webViewLink").await?;
+    Ok(json!({
+        "id": field(&f, "id")?,
+        "name": field(&f, "name")?,
+        "url": optional(&f, "webViewLink"),
+    })
+    .into())
+}
+
 async fn move_file(api: &dyn GoogleApi, args: &Args) -> Result<ToolOutput> {
     let item = args.req_str("item")?;
     let parent = args.req_str("parent")?;
@@ -462,6 +481,21 @@ pub fn defs() -> Vec<ToolDef> {
             }),
         ),
         ToolDef::new(
+            "create_folder",
+            "Create a new Drive folder named `name`, inside `parent` (a folder URL or ID) or in My \
+             Drive root.\n\n\
+             Always creates a new folder; Drive allows duplicate names, so it does not reuse one \
+             that\nalready exists. Returns the new folder's id and url, usable as `parent` for \
+             other tools.",
+            json!({
+                "properties": {
+                    "name": {"type": "string"},
+                    "parent": {"type": "string"},
+                },
+                "required": ["name"],
+            }),
+        ),
+        ToolDef::new(
             "move_file",
             "Move a file (item) into a different folder (parent). Requires confirm=true.",
             json!({
@@ -510,6 +544,7 @@ pub async fn dispatch(name: &str, api: &dyn GoogleApi, args: &Args) -> Option<Re
         "upload_file" => upload_file(api, args).await,
         "import_excel_as_sheet" => import_excel_as_sheet(api, args).await,
         "import_powerpoint_as_slides" => import_powerpoint_as_slides(api, args).await,
+        "create_folder" => create_folder(api, args).await,
         "move_file" => move_file(api, args).await,
         "rename_file" => rename_file(api, args).await,
         "export_file" => export_file(api, args).await,
@@ -645,6 +680,7 @@ mod tests {
                 "upload_file",
                 "import_excel_as_sheet",
                 "import_powerpoint_as_slides",
+                "create_folder",
                 "move_file",
                 "rename_file",
                 "export_file"
@@ -1174,6 +1210,43 @@ mod tests {
         let message =
             err(&api, "import_powerpoint_as_slides", json!({"source_path": "../../secret.pptx"})).await;
         assert!(message.contains("must be inside the files dir"), "{message}");
+        assert!(api.calls().is_empty());
+    }
+
+    // ---- create_folder -------------------------------------------------------------------
+
+    const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
+
+    #[tokio::test]
+    async fn create_folder_creates_a_folder_typed_file_in_my_drive_root() {
+        let api = FakeApi::new();
+        api.on("drive_files_create", json!({"id": "F", "name": "Reports", "webViewLink": "u"}));
+        let out = ok(&api, "create_folder", json!({"name": "Reports"})).await;
+        let call = api.last("drive_files_create");
+        // The folder mimeType is what makes this a folder; no parents means My Drive root.
+        assert_eq!(call["metadata"], json!({"name": "Reports", "mimeType": FOLDER_MIME}));
+        assert_eq!(call["fields"], "id,name,webViewLink");
+        assert_eq!(api.call_count("drive_files_create_media"), 0);
+        assert_eq!(out, json!({"id": "F", "name": "Reports", "url": "u"}));
+    }
+
+    #[tokio::test]
+    async fn create_folder_resolves_a_parent_folder_url_to_its_id() {
+        let api = FakeApi::new();
+        api.on("drive_files_create", json!({"id": "F", "name": "Reports"}));
+        let parent = format!("https://drive.google.com/drive/folders/{A_FOLDER_ID}");
+        ok(&api, "create_folder", json!({"name": "Reports", "parent": parent})).await;
+        assert_eq!(
+            api.last("drive_files_create")["metadata"],
+            json!({"name": "Reports", "mimeType": FOLDER_MIME, "parents": [A_FOLDER_ID]})
+        );
+    }
+
+    #[tokio::test]
+    async fn create_folder_rejects_an_unparseable_parent_before_any_drive_call() {
+        let api = FakeApi::new();
+        let message = err(&api, "create_folder", json!({"name": "Reports", "parent": "not a folder"})).await;
+        assert!(message.contains("could not parse a Drive ID"), "{message}");
         assert!(api.calls().is_empty());
     }
 
