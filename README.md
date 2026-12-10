@@ -93,15 +93,49 @@ Calendar writes default to `send_updates=none`; callers must explicitly select `
 - **`rename_file`**ᶜ — rename a file.
 - **`export_file`** — export a Google-native file to pdf / docx / xlsx / pptx / csv / txt / md / html.
 
-## Quick install
+## Install and update
 
-Requires [`uv`](https://docs.astral.sh/uv/), the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) (`claude`), and your own Google OAuth client (see [Setup](#setup-one-time-per-google-account)). Then:
+Works on a laptop and on a headless machine such as a remote dev workspace. Requires
+[`uv`](https://docs.astral.sh/uv/), the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code)
+(`claude`), and your own Google OAuth client saved at `~/.config/gdrive-mcp/oauth_client.json` (see
+[Setup](#setup-one-time-per-google-account)).
+
+**1. Sign in once, on a machine with a browser.** `gdrive-mcp auth` opens the Google sign-in in a
+browser on the machine it runs on and waits for the redirect on a localhost port there, so run it
+where you have a browser. It writes the token to `~/.config/gdrive-mcp/token.json`.
+
+```bash
+uvx --from git+https://github.com/shivankj11/gdrive-mcp.git gdrive-mcp auth
+```
+
+The token carries the OAuth client, so another machine needs only the token. To set up a headless
+machine, copy it over (it is a credential, so keep it private):
+
+```bash
+ssh <host> 'mkdir -p -m 700 ~/.config/gdrive-mcp && umask 077 && cat > ~/.config/gdrive-mcp/token.json' < ~/.config/gdrive-mcp/token.json
+```
+
+**2. Check it, then register it, on each machine.** The check prints your Google account. Its first
+run also builds uv's cache, so the server's first start stays inside Claude Code's 30 s connect limit.
+
+```bash
+uvx --refresh --from git+https://github.com/shivankj11/gdrive-mcp.git gdrive-mcp whoami
+claude mcp remove gdrive -s user; claude mcp add -s user gdrive -- uvx --refresh --from git+https://github.com/shivankj11/gdrive-mcp.git gdrive-mcp serve
+```
+
+**Updating:** nothing to run. `--refresh` makes the server pull the latest `main` each time Claude
+Code starts it, so restart Claude Code to pick up new tools.
+
+Files the server downloads land in `~/.config/gdrive-mcp/files/`, and uploads are read from there
+too.
+
+### Alternative: `setup.sh`
 
 ```bash
 git clone https://github.com/shivankj11/gdrive-mcp.git && cd gdrive-mcp && bash setup.sh
 ```
 
-`setup.sh` is idempotent — re-run it any time. It installs `uv` (if missing), runs the one-time Google browser consent, and registers the server with Claude Code. It looks for the Desktop-app OAuth client JSON in this order: an existing `~/.config/gdrive-mcp/oauth_client.json`; a `GDRIVE_MCP_OAUTH_CLIENT_CMD` that prints the JSON; or a plaintext `oauth_client.json` at the repo root. If none is found it tells you how to create one.
+`setup.sh` is idempotent — re-run it any time. It installs `uv` (if missing), runs the one-time Google browser consent, and registers the server with Claude Code. It looks for the Desktop-app OAuth client JSON in this order: an existing `~/.config/gdrive-mcp/oauth_client.json`; a `GDRIVE_MCP_OAUTH_CLIENT_CMD` that prints the JSON; or a plaintext `oauth_client.json` at the repo root. If none is found it tells you how to create one. It registers without `--refresh`, so it does not pick up new commits by itself.
 
 ## Setup (one-time, per Google account)
 
