@@ -26,6 +26,7 @@ _PREDEFINED_LAYOUTS = (
 # Slides rejects an assignee that is not a well-formed address, and cannot resolve a name to one.
 _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 _COMMENT_MAX_BYTES = 2048  # insertComment's documented limit, in UTF-8 code units
+_EMU_PER_PT = 12700
 _TITLE_TYPES = ("TITLE", "CENTERED_TITLE")
 _BODY_TYPES = ("BODY", "SUBTITLE")
 
@@ -87,11 +88,58 @@ def _slide_text(slide: dict) -> str:
     return "\n".join(parts)
 
 
-def _render_element(el: dict) -> str:
+def _pt(dim: dict | None) -> float:
+    """A Slides Dimension in points. A missing magnitude is 0: the API omits zero values."""
+    dim = dim or {}
+    magnitude = dim.get("magnitude", 0.0)
+    return magnitude if dim.get("unit") == "PT" else magnitude / _EMU_PER_PT
+
+
+def _num(v: float) -> str:
+    """A point value for display: one decimal, no trailing zero.
+
+    Slides stores a created element as a 3,000,000 EMU base size with a scale rounded to 4 decimal
+    places, so a 200 pt box reads back as 200.008 pt. One decimal absorbs that (at most ~0.012 pt).
+    """
+    s = f"{v:.1f}".rstrip("0").rstrip(".")
+    return "0" if s == "-0" else s
+
+
+def _geometry(el: dict) -> dict:
+    """Top-left corner and visual size in points of an element that is not inside a group.
+
+    A missing transform is the identity; within a present one, a missing field is 0. Width and
+    height are None for an element without a size (a group).
+    """
+    t = el.get("transform") or {}
+    identity = not t
+    to_pt = 1.0 if t.get("unit") == "PT" else 1 / _EMU_PER_PT
+    scale_x = 1.0 if identity else t.get("scaleX", 0.0)
+    scale_y = 1.0 if identity else t.get("scaleY", 0.0)
+    size = el.get("size")
+    return {
+        "x": t.get("translateX", 0.0) * to_pt,
+        "y": t.get("translateY", 0.0) * to_pt,
+        "width": _pt(size.get("width")) * scale_x if size else None,
+        "height": _pt(size.get("height")) * scale_y if size else None,
+        "rotated": bool(t.get("shearX") or t.get("shearY")),
+    }
+
+
+def _render_geometry(el: dict) -> str:
+    g = _geometry(el)
+    out = f" @{_num(g['x'])},{_num(g['y'])}"
+    if g["width"] is not None:
+        out += f" {_num(g['width'])}x{_num(g['height'])}pt"
+    return out + (" rotated" if g["rotated"] else "")
+
+
+def _render_element(el: dict, geometry: bool = False) -> str:
     oid = el["objectId"]
+    where = _render_geometry(el) if geometry else ""
     if "table" in el:
         rows = el["table"].get("tableRows", [])
-        head = f"- [TABLE] id={oid} {el['table'].get('rows', len(rows))}x{el['table'].get('columns', 0)}"
+        head = f"- [TABLE] id={oid}{where} {el['table'].get('rows', len(rows))}x{el['table'].get('columns', 0)}"
         lines = [head]
         for r, row in enumerate(rows):
             cells = (_text_of(c.get("text")).replace("\n", " ") for c in row.get("tableCells", []))
@@ -100,11 +148,11 @@ def _render_element(el: dict) -> str:
     if "shape" in el:
         label = _placeholder_type(el) or el["shape"].get("shapeType", "SHAPE")
         text = _text_of(el["shape"].get("text")).replace("\n", "\n    ")
-        return f"- [{label}] id={oid}: {text or '(empty)'}"
+        return f"- [{label}] id={oid}{where}: {text or '(empty)'}"
     if "elementGroup" in el:
-        return f"- [GROUP] id={oid} ({len(el['elementGroup'].get('children', []))} children)"
+        return f"- [GROUP] id={oid}{where} ({len(el['elementGroup'].get('children', []))} children)"
     kind = next((k for k in ("image", "video", "line", "sheetsChart", "wordArt") if k in el), "ELEMENT")
-    return f"- [{kind.upper()}] id={oid}"
+    return f"- [{kind.upper()}] id={oid}{where}"
 
 
 def _render_thread(thread: dict) -> str:
@@ -129,10 +177,12 @@ def _slide_threads(slide: dict, threads: list[dict]) -> list[dict]:
     return [t for t in threads if t.get("anchorId") in anchors]
 
 
-def _render_slide(number: int, slide: dict, layout_names: dict, threads: list[dict]) -> str:
+def _render_slide(
+    number: int, slide: dict, layout_names: dict, threads: list[dict], geometry: bool = False
+) -> str:
     layout = layout_names.get(slide.get("slideProperties", {}).get("layoutObjectId"))
     head = f"## Slide {number} · id={slide['objectId']}" + (f" · layout={layout}" if layout else "")
-    lines = [head, *(_render_element(el) for el in slide.get("pageElements", []))]
+    lines = [head, *(_render_element(el, geometry) for el in slide.get("pageElements", []))]
     _, notes = _notes(slide)
     if notes:
         lines.append("Notes: " + notes.replace("\n", "\n    "))
@@ -193,6 +243,7 @@ def read_presentation(
     slide: str | None = None,
     chunk: int = 0,
     max_chars: int = DEFAULT_MAX_CHARS,
+    geometry: bool = False,
 ) -> dict:
     """Read a Google Slides presentation (item = URL or ID) as text, one bounded chunk at a time.
 
@@ -202,10 +253,13 @@ def read_presentation(
     "3", or a slide id) to read just that slide. Returns the requested chunk (0-based) plus title,
     `revision_id`, `slide_count`, an `outline` of every slide (number, id, title), the deck's
     `layouts` (id and name, usable as add_slide's `layout`) and paging metadata (total_chunks,
-    total_chars, has_more). Set max_chars<=0 to get everything.
+    total_chars, has_more). Set max_chars<=0 to get everything. `page_size` is the slide's width
+    and height in points. Pass geometry=true to add each element's top-left corner and size in
+    points (`@x,y WxHpt`), the units create_shape and move_resize_element take.
 
-    Use the element `id`s with set_shape_text, and slide numbers or ids with the other slide tools.
-    Slide numbers shift when slides are added, moved or deleted; ids do not.
+    Use the element `id`s with set_shape_text and the element tools, and slide numbers or ids
+    with the other slide tools. Slide numbers shift when slides are added, moved or deleted; ids
+    do not.
     """
     pid, pres = _get(item, comments=True)
     slide_list = pres.get("slides", [])
@@ -220,7 +274,7 @@ def read_presentation(
     else:
         selected = list(enumerate(slide_list, start=1))
     threads = _live_threads(pres)
-    content = "\n\n".join(_render_slide(n, s, layout_names, threads) for n, s in selected)
+    content = "\n\n".join(_render_slide(n, s, layout_names, threads, geometry) for n, s in selected)
     if slide is None:
         # Comments made through the Drive API are not tied to a slide; keep them visible anyway.
         placed = {t["commentId"] for _, s in selected for t in _slide_threads(s, threads)}
@@ -233,6 +287,10 @@ def read_presentation(
         # Pass-through for callers that want to reason about staleness; write tools pin it themselves.
         "revision_id": pres.get("revisionId"),
         "slide_count": len(slide_list),
+        "page_size": {
+            "width": _pt(pres.get("pageSize", {}).get("width")),
+            "height": _pt(pres.get("pageSize", {}).get("height")),
+        },
         "outline": [
             {"number": n, "object_id": s["objectId"], "title": _slide_title(s)}
             for n, s in enumerate(slide_list, start=1)

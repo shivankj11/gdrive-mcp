@@ -167,3 +167,138 @@ def test_slides_tools_hold_against_the_real_slides_api():
     finally:
         drive().files().delete(fileId=pid).execute()
         print(f"deleted scratch presentation {pid}")
+
+
+def _element(pid: str, object_id: str) -> dict:
+    return next(
+        el
+        for s in _deck(pid)["slides"]
+        for el in slides_mod._walk(s.get("pageElements", []))
+        if el["objectId"] == object_id
+    )
+
+
+def _first_run_style(text: dict) -> dict:
+    return next(te["textRun"].get("style", {}) for te in text["textElements"] if "textRun" in te)
+
+
+@live_only
+def test_slides_element_tools_hold_against_the_real_slides_api():
+    """SL15-SL22: the element tools, plus whether set_shape_text keeps a styled cell's style."""
+    from gdrive_mcp.clients import sheets
+    from gdrive_mcp.tools import slides_elements as el_mod
+
+    folder = os.environ["GDRIVE_MCP_LIVE_FOLDER"]
+    files = drive().files()
+    pid = files.create(
+        body={"name": "gdrive-mcp slides element live check (auto-deleted)",
+              "mimeType": "application/vnd.google-apps.presentation", "parents": [folder]},
+        fields="id",
+    ).execute()["id"]
+    print(f"scratch presentation: {pid}")
+    sid = None
+    try:
+        s1 = _deck(pid)["slides"][0]["objectId"]
+
+        # SL15: create_shape lands at the requested box (read back through geometry=true).
+        box = el_mod.create_shape(pid, "1", 100, 120, 200, 50, text="Acme box")["object_id"]
+        assert f"id={box} @100,120 200x50pt: Acme box" in slides_mod.read_presentation(pid, geometry=True)["content"]
+
+        # SL16: move_resize_element moves and resizes it; the read-back geometry matches.
+        el_mod.move_resize_element(pid, box, x=40, width=300, height=60)
+        assert f"id={box} @40,120 300x60pt:" in slides_mod.read_presentation(pid, geometry=True)["content"]
+
+        # SL17: format_slide_element styles only the matched phrase, and fills the shape.
+        el_mod.format_slide_element(pid, box, match="box", bold=True, font_size=18, color="#cc0000")
+        el_mod.format_slide_element(pid, box, fill_color="#ffff00", alignment="CENTER")
+        shape = _element(pid, box)["shape"]
+        runs = [te["textRun"] for te in shape["text"]["textElements"] if "textRun" in te]
+        styled = [r for r in runs if r.get("style", {}).get("bold")]
+        # Slides may extend a style range over the adjacent newline (documented on updateTextStyle).
+        assert [r["content"].rstrip("\n") for r in styled] == ["box"], runs
+        assert styled[0]["style"]["fontSize"] == {"magnitude": 18, "unit": "PT"}
+        assert not _first_run_style(shape["text"]).get("bold"), "SL17: 'Acme ' was styled too"
+        fill = shape["shapeProperties"]["shapeBackgroundFill"]["solidFill"]["color"]["rgbColor"]
+        assert (fill.get("red", 0), fill.get("green", 0), fill.get("blue", 0)) == (1, 1, 0), fill
+
+        # SL18: table structure. Insert/append rows, merge then unmerge, set a column width,
+        # and a row delete that would drop text is gated.
+        slides().presentations().batchUpdate(presentationId=pid, body={"requests": [{"createTable": {
+            "objectId": "live_table_2", "rows": 2, "columns": 2, "elementProperties": {"pageObjectId": s1}}}]}).execute()
+        slides_mod.set_shape_text(pid, "live_table_2", "Q4 target", row=1, column=0)
+        el_mod.edit_slide_table(pid, "live_table_2", "insert_rows", row=2)
+        assert _element(pid, "live_table_2")["table"]["rows"] == 3
+        el_mod.edit_slide_table(pid, "live_table_2", "merge_cells", row=0, column=0, column_span=2)
+        assert _element(pid, "live_table_2")["table"]["tableRows"][0]["tableCells"][0].get("columnSpan") == 2
+        el_mod.edit_slide_table(pid, "live_table_2", "unmerge_cells", row=0, column=0)
+        assert _element(pid, "live_table_2")["table"]["tableRows"][0]["tableCells"][0].get("columnSpan", 1) == 1
+        el_mod.edit_slide_table(pid, "live_table_2", "set_column_width", column=1, width=150)
+        width = _element(pid, "live_table_2")["table"]["tableColumns"][1]["columnWidth"]
+        assert slides_mod._pt(width) == 150, width
+        assert el_mod.edit_slide_table(pid, "live_table_2", "delete_rows", row=1)["status"] == "confirmation_required"
+        assert _element(pid, "live_table_2")["table"]["rows"] == 3, "SL18: unconfirmed delete wrote"
+
+        # SL19: the open question. Style a cell, then replace its text with set_shape_text:
+        # does the new text keep the cell's bold/size/colour? Observed before asserting.
+        el_mod.format_slide_element(pid, "live_table_2", row=1, column=0, bold=True, font_size=20, color="#0000cc")
+        slides_mod.set_shape_text(pid, "live_table_2", "Q4 actual", row=1, column=0, confirm=True)
+        cell = _element(pid, "live_table_2")["table"]["tableRows"][1]["tableCells"][0]
+        kept = _first_run_style(cell["text"])
+        print(f"SL19 style after set_shape_text: {kept}")
+        assert slides_mod._text_of(cell["text"]) == "Q4 actual"
+
+        # SL20: delete_element is gated, then removes exactly that element.
+        assert el_mod.delete_element(pid, box)["status"] == "confirmation_required"
+        _element(pid, box)  # still there
+        el_mod.delete_element(pid, box, confirm=True)
+        assert f"id={box}" not in slides_mod.read_presentation(pid)["content"]
+
+        # SL21: insert_image adds from a public URL; replacing swaps the picture inside the frame.
+        logo = "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png"
+        pic = el_mod.insert_image(pid, logo, slide="1", x=400, y=20, width=136, height=46)["object_id"]
+        frame = slides_mod._geometry(_element(pid, pic))
+        assert el_mod.insert_image(pid, logo + "?v=2", replace=pic)["status"] == "confirmation_required"
+        el_mod.insert_image(pid, logo + "?v=2", replace=pic, confirm=True)
+        after = _element(pid, pic)
+        assert after["image"].get("sourceUrl") == logo + "?v=2", after["image"]
+        print(f"SL21 frame before {frame}, after {slides_mod._geometry(after)}")
+
+        # SL22: insert_sheets_chart pulls a real chart in, linked, then swaps it in for the image.
+        sid = files.create(
+            body={"name": "gdrive-mcp slides chart source (auto-deleted)",
+                  "mimeType": "application/vnd.google-apps.spreadsheet", "parents": [folder]},
+            fields="id",
+        ).execute()["id"]
+        print(f"scratch spreadsheet: {sid}")
+        sh = sheets().spreadsheets()
+        tab = sh.get(spreadsheetId=sid, fields="sheets.properties.sheetId").execute()["sheets"][0]["properties"]["sheetId"]
+        sh.values().update(spreadsheetId=sid, range="A1:B3", valueInputOption="RAW",
+                           body={"values": [["Quarter", "Revenue"], ["Q3", 10], ["Q4", 20]]}).execute()
+
+        def col(c):
+            return {"sourceRange": {"sources": [{"sheetId": tab, "startRowIndex": 0, "endRowIndex": 3,
+                                                 "startColumnIndex": c, "endColumnIndex": c + 1}]}}
+        sh.batchUpdate(spreadsheetId=sid, body={"requests": [{"addChart": {"chart": {
+            "spec": {"title": "Live revenue", "basicChart": {
+                "chartType": "COLUMN", "headerCount": 1,
+                "domains": [{"domain": col(0)}], "series": [{"series": col(1)}]}},
+            "position": {"overlayPosition": {"anchorCell": {"sheetId": tab, "rowIndex": 4, "columnIndex": 0}}},
+        }}}]}).execute()
+        added = el_mod.insert_sheets_chart(pid, sid, slide="1", x=20, y=200, width=300, height=180)
+        chart_el = _element(pid, added["object_id"])
+        assert chart_el["sheetsChart"]["spreadsheetId"] == sid and added["chart_title"] == "Live revenue"
+        assert el_mod.insert_sheets_chart(pid, sid, replace=pic)["status"] == "confirmation_required"
+        swapped = el_mod.insert_sheets_chart(pid, sid, replace=pic, linked=False, confirm=True)
+        content = slides_mod.read_presentation(pid)["content"]
+        assert f"id={pic}" not in content and f"id={swapped['object_id']}" in content
+
+        # SL19's verdict, last so a "no" does not hide SL20-SL22.
+        assert kept.get("bold") is True and kept.get("fontSize") == {"magnitude": 20, "unit": "PT"}, (
+            f"SL19: set_shape_text dropped the cell's style: {kept}"
+        )
+    finally:
+        files.delete(fileId=pid).execute()
+        print(f"deleted scratch presentation {pid}")
+        if sid:
+            files.delete(fileId=sid).execute()
+            print(f"deleted scratch spreadsheet {sid}")

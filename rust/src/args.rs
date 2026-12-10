@@ -156,6 +156,23 @@ impl Args {
         }
     }
 
+    /// A number; pydantic's lax `float` also took an integer or a numeric string.
+    pub fn opt_f64(&self, key: &str) -> Result<Option<f64>> {
+        let not_a_number = || ToolError::msg(format!("{}: argument '{key}' must be a number", self.tool));
+        match self.present(key) {
+            None => Ok(None),
+            Some(Value::Number(n)) => n.as_f64().map(Some).ok_or_else(not_a_number),
+            Some(Value::String(s)) => {
+                s.trim().parse::<f64>().ok().filter(|f| f.is_finite()).map(Some).ok_or_else(not_a_number)
+            }
+            Some(other) => Err(self.wrong_type(key, "a number", other)),
+        }
+    }
+
+    pub fn req_f64(&self, key: &str) -> Result<f64> {
+        self.opt_f64(key)?.ok_or_else(|| self.missing(key))
+    }
+
     pub fn req_i64(&self, key: &str) -> Result<i64> {
         self.opt_i64(key)?.ok_or_else(|| self.missing(key))
     }

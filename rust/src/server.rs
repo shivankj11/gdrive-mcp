@@ -55,6 +55,10 @@ const DESTRUCTIVE: &[&str] = &[
     "set_shape_text",
     "set_speaker_notes",
     "add_slide_comment",
+    "delete_element",
+    "edit_slide_table",
+    "insert_image",
+    "insert_sheets_chart",
 ];
 // Everything else is additive (append/create/add, or a read that spills a new local file).
 
@@ -277,6 +281,10 @@ mod tests {
         "set_shape_text",
         "set_speaker_notes",
         "add_slide_comment",
+        "delete_element",
+        "edit_slide_table",
+        "insert_image",
+        "insert_sheets_chart",
     ];
 
     fn set(names: &[&str]) -> std::collections::BTreeSet<String> {

@@ -42,7 +42,7 @@ def _text(result) -> str:
 def test_registered_tools_and_annotations():
     listed = asyncio.run(_list())
     by_name = {t.name: t for t in listed.tools}
-    assert len(by_name) == 50
+    assert len(by_name) == 57
     assert by_name["read_sheet"].annotations.readOnlyHint is True
     assert by_name["delete_rows"].annotations.destructiveHint is True
     assert by_name["append_text"].annotations.destructiveHint is False
@@ -62,6 +62,13 @@ def test_registered_tools_and_annotations():
         assert by_name[name].annotations.readOnlyHint is False
         assert by_name[name].annotations.destructiveHint is False  # additive or content-preserving
     for name in ("delete_slide", "replace_slide_text", "set_shape_text", "set_speaker_notes", "add_slide_comment"):
+        assert by_name[name].annotations.readOnlyHint is False
+        assert by_name[name].annotations.destructiveHint is True
+    # Element tools: the ones that can delete, overwrite or join content are destructive.
+    for name in ("create_shape", "move_resize_element", "format_slide_element"):
+        assert by_name[name].annotations.readOnlyHint is False
+        assert by_name[name].annotations.destructiveHint is False
+    for name in ("delete_element", "edit_slide_table", "insert_image", "insert_sheets_chart"):
         assert by_name[name].annotations.readOnlyHint is False
         assert by_name[name].annotations.destructiveHint is True
     assert "ctx" not in (by_name["read_sheet"].inputSchema.get("properties") or {})

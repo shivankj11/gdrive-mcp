@@ -11,6 +11,7 @@ pub mod docs;
 pub mod files;
 pub mod sheets;
 pub mod slides;
+pub mod slides_elements;
 
 use serde_json::{Map, Value};
 
@@ -84,6 +85,7 @@ pub fn all_defs() -> Vec<ToolDef> {
     out.extend(files::defs());
     out.extend(calendar::defs());
     out.extend(slides::defs());
+    out.extend(slides_elements::defs());
     out
 }
 
@@ -105,6 +107,9 @@ pub async fn dispatch(name: &str, api: &dyn GoogleApi, args: &Args) -> Result<To
         return r;
     }
     if let Some(r) = slides::dispatch(name, api, args).await {
+        return r;
+    }
+    if let Some(r) = slides_elements::dispatch(name, api, args).await {
         return r;
     }
     Err(crate::error::ToolError::msg(format!("unknown tool: {name}")))
@@ -475,7 +480,7 @@ mod tests {
     #[test]
     fn every_tool_forbids_unknown_arguments_and_names_itself() {
         let defs = all_defs();
-        assert_eq!(defs.len(), 50, "tool count should match the Python server");
+        assert_eq!(defs.len(), 57, "tool count should match the Python server");
         let mut seen = std::collections::HashSet::new();
         for d in &defs {
             assert!(seen.insert(d.name), "duplicate tool name {}", d.name);
@@ -539,6 +544,13 @@ mod tests {
         "set_shape_text",
         "set_speaker_notes",
         "add_slide_comment",
+        "create_shape",
+        "move_resize_element",
+        "delete_element",
+        "edit_slide_table",
+        "format_slide_element",
+        "insert_image",
+        "insert_sheets_chart",
     ];
     const README_CONFIRM_TOOLS: &[&str] = &[
         "delete_text",
@@ -558,6 +570,10 @@ mod tests {
         "set_shape_text",
         "set_speaker_notes",
         "add_slide_comment",
+        "delete_element",
+        "edit_slide_table",
+        "insert_image",
+        "insert_sheets_chart",
     ];
 
     #[test]

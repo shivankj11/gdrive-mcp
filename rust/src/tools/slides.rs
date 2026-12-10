@@ -26,10 +26,13 @@ assignee, replies; ones not tied to a slide appear last under "Unanchored commen
 "3", or a slide id) to read just that slide. Returns the requested chunk (0-based) plus title,
 `revision_id`, `slide_count`, an `outline` of every slide (number, id, title), the deck's
 `layouts` (id and name, usable as add_slide's `layout`) and paging metadata (total_chunks,
-total_chars, has_more). Set max_chars<=0 to get everything.
+total_chars, has_more). Set max_chars<=0 to get everything. `page_size` is the slide's width
+and height in points. Pass geometry=true to add each element's top-left corner and size in
+points (`@x,y WxHpt`), the units create_shape and move_resize_element take.
 
-Use the element `id`s with set_shape_text, and slide numbers or ids with the other slide tools.
-Slide numbers shift when slides are added, moved or deleted; ids do not."#;
+Use the element `id`s with set_shape_text and the element tools, and slide numbers or ids
+with the other slide tools. Slide numbers shift when slides are added, moved or deleted; ids
+do not."#;
 
 const CREATE_PRESENTATION_DOC: &str = r#"Create a new Google Slides presentation (in My Drive root) with the given title.
 
@@ -115,6 +118,7 @@ nothing. A plain comment with neither needs no confirmation. dry_run=true previe
 writing. Read comments back with read_presentation."#;
 
 const PREVIEW_CHARS: usize = 200;
+pub(super) const EMU_PER_PT: f64 = 12700.0;
 
 /// Slides rejects an assignee that is not a well-formed address, and cannot resolve a name to one.
 static EMAIL: LazyLock<Option<Regex>> =
@@ -139,7 +143,7 @@ const PREDEFINED_LAYOUTS: &[&str] = &[
 const TITLE_TYPES: &[&str] = &["TITLE", "CENTERED_TITLE"];
 const BODY_TYPES: &[&str] = &["BODY", "SUBTITLE"];
 
-fn clip(s: &str) -> String {
+pub(super) fn clip(s: &str) -> String {
     if s.chars().count() <= PREVIEW_CHARS {
         s.to_string()
     } else {
@@ -148,7 +152,7 @@ fn clip(s: &str) -> String {
 }
 
 /// Python's `{s!r}`: single-quoted unless the text holds a `'` and no `"`.
-fn repr(s: &str) -> String {
+pub(super) fn repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::from(quote);
     for c in s.chars() {
@@ -169,21 +173,21 @@ fn repr(s: &str) -> String {
     out
 }
 
-fn array(v: Option<&Value>) -> &[Value] {
+pub(super) fn array(v: Option<&Value>) -> &[Value] {
     v.and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
-fn str_of(v: Option<&Value>) -> &str {
+pub(super) fn str_of(v: Option<&Value>) -> &str {
     v.and_then(Value::as_str).unwrap_or("")
 }
 
 /// A JSON object's fields, for splatting one result into another (Python's `{**impact}`).
-fn fields(v: &Value) -> Map<String, Value> {
+pub(super) fn fields(v: &Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
 
 /// Plain text of a shape's or table cell's `text`, minus the implicit trailing newline.
-fn text_of(text: Option<&Value>) -> String {
+pub(super) fn text_of(text: Option<&Value>) -> String {
     let runs: String = array(text.and_then(|t| t.get("textElements")))
         .iter()
         .filter_map(|te| te.get("textRun"))
@@ -193,7 +197,7 @@ fn text_of(text: Option<&Value>) -> String {
 }
 
 /// Every page element, descending into groups (parents before their children).
-fn walk(elements: &[Value]) -> Vec<&Value> {
+pub(super) fn walk(elements: &[Value]) -> Vec<&Value> {
     let mut out = Vec::new();
     for el in elements {
         out.push(el);
@@ -211,7 +215,7 @@ fn shape_text(el: &Value) -> String {
 }
 
 /// (row, column, text) for every cell of a table element.
-fn table_cells(el: &Value) -> Vec<(usize, usize, String)> {
+pub(super) fn table_cells(el: &Value) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     for (r, row) in array(el.get("table").and_then(|t| t.get("tableRows"))).iter().enumerate() {
         for (c, cell) in array(row.get("tableCells")).iter().enumerate() {
@@ -248,7 +252,7 @@ fn notes(slide: &Value) -> (Option<String>, String) {
 }
 
 /// All of a slide's visible text (shapes and table cells), for previews.
-fn slide_text(slide: &Value) -> String {
+pub(super) fn slide_text(slide: &Value) -> String {
     let mut parts: Vec<String> = Vec::new();
     for el in walk(array(slide.get("pageElements"))) {
         if el.get("table").is_some() {
@@ -263,13 +267,79 @@ fn slide_text(slide: &Value) -> String {
     parts.join("\n")
 }
 
-fn render_element(el: &Value) -> String {
+/// A Slides Dimension in points. A missing magnitude is 0: the API omits zero values.
+pub(super) fn pt(dim: Option<&Value>) -> f64 {
+    let magnitude = dim.and_then(|d| d.get("magnitude")).and_then(Value::as_f64).unwrap_or(0.0);
+    if dim.and_then(|d| d.get("unit")).and_then(Value::as_str) == Some("PT") {
+        magnitude
+    } else {
+        magnitude / EMU_PER_PT
+    }
+}
+
+/// A point value for display: one decimal, no trailing zero.
+///
+/// Slides stores a created element as a 3,000,000 EMU base size with a scale rounded to 4 decimal
+/// places, so a 200 pt box reads back as 200.008 pt. One decimal absorbs that (at most ~0.012 pt).
+fn num(v: f64) -> String {
+    let s = format!("{v:.1}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Top-left corner and visual size in points of an element that is not inside a group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Geometry {
+    pub x: f64,
+    pub y: f64,
+    /// `None` for an element without a size of its own (a group).
+    pub size: Option<(f64, f64)>,
+    pub rotated: bool,
+}
+
+/// A missing transform is the identity; within a present one, a missing field is 0.
+pub(super) fn geometry(el: &Value) -> Geometry {
+    let t = el.get("transform");
+    let field = |k: &str| t.and_then(|t| t.get(k)).and_then(Value::as_f64).unwrap_or(0.0);
+    let to_pt = if t.and_then(|t| t.get("unit")).and_then(Value::as_str) == Some("PT") {
+        1.0
+    } else {
+        1.0 / EMU_PER_PT
+    };
+    let (scale_x, scale_y) = if t.is_none() { (1.0, 1.0) } else { (field("scaleX"), field("scaleY")) };
+    let size = el.get("size").map(|s| (pt(s.get("width")) * scale_x, pt(s.get("height")) * scale_y));
+    Geometry {
+        x: field("translateX") * to_pt,
+        y: field("translateY") * to_pt,
+        size,
+        rotated: field("shearX") != 0.0 || field("shearY") != 0.0,
+    }
+}
+
+fn render_geometry(el: &Value) -> String {
+    let g = geometry(el);
+    let mut out = format!(" @{},{}", num(g.x), num(g.y));
+    if let Some((w, h)) = g.size {
+        out.push_str(&format!(" {}x{}pt", num(w), num(h)));
+    }
+    if g.rotated {
+        out.push_str(" rotated");
+    }
+    out
+}
+
+fn render_element(el: &Value, geometry: bool) -> String {
     let oid = str_of(el.get("objectId"));
+    let at = if geometry { render_geometry(el) } else { String::new() };
     if let Some(table) = el.get("table") {
         let rows = array(table.get("tableRows"));
         let n_rows = table.get("rows").and_then(Value::as_i64).unwrap_or(rows.len() as i64);
         let n_cols = table.get("columns").and_then(Value::as_i64).unwrap_or(0);
-        let mut lines = vec![format!("- [TABLE] id={oid} {n_rows}x{n_cols}")];
+        let mut lines = vec![format!("- [TABLE] id={oid}{at} {n_rows}x{n_cols}")];
         for (r, row) in rows.iter().enumerate() {
             let cells: Vec<String> = array(row.get("tableCells"))
                 .iter()
@@ -285,16 +355,16 @@ fn render_element(el: &Value) -> String {
             .unwrap_or("SHAPE");
         let text = shape_text(el).replace('\n', "\n    ");
         let text = if text.is_empty() { "(empty)" } else { text.as_str() };
-        return format!("- [{label}] id={oid}: {text}");
+        return format!("- [{label}] id={oid}{at}: {text}");
     }
     if let Some(group) = el.get("elementGroup") {
-        return format!("- [GROUP] id={oid} ({} children)", array(group.get("children")).len());
+        return format!("- [GROUP] id={oid}{at} ({} children)", array(group.get("children")).len());
     }
     let kind = ["image", "video", "line", "sheetsChart", "wordArt"]
         .into_iter()
         .find(|k| el.get(*k).is_some())
         .map_or_else(|| "ELEMENT".to_string(), str::to_uppercase);
-    format!("- [{kind}] id={oid}")
+    format!("- [{kind}] id={oid}{at}")
 }
 
 fn render_thread(thread: &Value) -> String {
@@ -352,6 +422,7 @@ fn render_slide(
     slide: &Value,
     layout_names: &HashMap<String, String>,
     threads: &[&Value],
+    geometry: bool,
 ) -> String {
     let layout = slide
         .get("slideProperties")
@@ -364,7 +435,7 @@ fn render_slide(
         head.push_str(&format!(" · layout={layout}"));
     }
     let mut lines = vec![head];
-    lines.extend(array(slide.get("pageElements")).iter().map(render_element));
+    lines.extend(array(slide.get("pageElements")).iter().map(|el| render_element(el, geometry)));
     let (_, notes) = notes(slide);
     if !notes.is_empty() {
         lines.push(format!("Notes: {}", notes.replace('\n', "\n    ")));
@@ -377,18 +448,18 @@ fn render_slide(
     lines.join("\n")
 }
 
-async fn get(api: &dyn GoogleApi, item: &str, comments: bool) -> Result<(String, Value)> {
+pub(super) async fn get(api: &dyn GoogleApi, item: &str, comments: bool) -> Result<(String, Value)> {
     let pid = parse_ref(item)?.id;
     let pres = api.slides_get(&pid, comments).await?;
     Ok((pid, pres))
 }
 
-fn slides_of(pres: &Value) -> &[Value] {
+pub(super) fn slides_of(pres: &Value) -> &[Value] {
     array(pres.get("slides"))
 }
 
 /// Resolve a slide by objectId, else by 1-based number. Returns (0-based index, slide).
-fn pick_slide<'a>(slide_list: &'a [Value], reference: &str) -> Result<(usize, &'a Value)> {
+pub(super) fn pick_slide<'a>(slide_list: &'a [Value], reference: &str) -> Result<(usize, &'a Value)> {
     let reference = reference.trim();
     if let Some(i) =
         slide_list.iter().position(|s| s.get("objectId").and_then(Value::as_str) == Some(reference))
@@ -422,7 +493,12 @@ fn write_control(pres: &Value) -> Map<String, Value> {
     out
 }
 
-async fn batch(api: &dyn GoogleApi, pid: &str, requests: Vec<Value>, pres: Option<&Value>) -> Result<Value> {
+pub(super) async fn batch(
+    api: &dyn GoogleApi,
+    pid: &str,
+    requests: Vec<Value>,
+    pres: Option<&Value>,
+) -> Result<Value> {
     let mut body = json!({ "requests": requests });
     if let Some(pres) = pres {
         merge(&mut body, write_control(pres));
@@ -458,6 +534,7 @@ async fn read_presentation(api: &dyn GoogleApi, args: &Args) -> Result<ToolOutpu
     let slide = args.opt_str("slide")?;
     let chunk = args.i64_or("chunk", 0)?;
     let max_chars = args.i64_or("max_chars", DEFAULT_MAX_CHARS)?;
+    let geometry = args.bool_or("geometry", false)?;
 
     let (pid, pres) = get(api, &item, true).await?;
     let slide_list = slides_of(&pres);
@@ -488,7 +565,7 @@ async fn read_presentation(api: &dyn GoogleApi, args: &Args) -> Result<ToolOutpu
     let threads = live_threads(&pres);
     let mut content = selected
         .iter()
-        .map(|(n, s)| render_slide(*n, s, &layout_names, &threads))
+        .map(|(n, s)| render_slide(*n, s, &layout_names, &threads, geometry))
         .collect::<Vec<_>>()
         .join("\n\n");
     if slide.is_none() {
@@ -518,6 +595,10 @@ async fn read_presentation(api: &dyn GoogleApi, args: &Args) -> Result<ToolOutpu
         // Pass-through for callers that want to reason about staleness; write tools pin it themselves.
         "revision_id": pres.get("revisionId"),
         "slide_count": slide_list.len(),
+        "page_size": {
+            "width": pt(pres.get("pageSize").and_then(|p| p.get("width"))),
+            "height": pt(pres.get("pageSize").and_then(|p| p.get("height"))),
+        },
         "outline": outline,
         "layouts": layouts,
     });
@@ -1058,6 +1139,7 @@ pub fn defs() -> Vec<ToolDef> {
                     "slide": {"type": "string"},
                     "chunk": {"type": "integer", "default": 0},
                     "max_chars": {"type": "integer", "default": DEFAULT_MAX_CHARS},
+                    "geometry": {"type": "boolean", "default": false},
                 },
                 "required": ["item"],
             }),

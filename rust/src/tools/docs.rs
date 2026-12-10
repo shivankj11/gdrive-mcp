@@ -42,7 +42,7 @@ static HEX_RE: LazyLock<Option<regex::Regex>> =
     LazyLock::new(|| regex::Regex::new(r"^#?([0-9a-fA-F]{6})$").ok());
 
 /// `'#3366CC'` (or `'3366CC'`) -> Docs rgbColor with 0..1 float channels.
-fn hex_to_rgb(color: &str) -> Result<Value> {
+pub(crate) fn hex_to_rgb(color: &str) -> Result<Value> {
     let caps = HEX_RE.as_ref().and_then(|re| re.captures(color.trim()));
     let Some(h) = caps.as_ref().and_then(|c| c.get(1)).map(|m| m.as_str()) else {
         return Err(ToolError::msg(format!(

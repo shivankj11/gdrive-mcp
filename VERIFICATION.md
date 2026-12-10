@@ -21,7 +21,7 @@ There are two implementations of the same MCP server, and they are meant to be i
 | | Source | Tests | Status |
 |---|---|---|---|
 | **Python** | `src/gdrive_mcp/**` | `tests/**` | the behaviour of record |
-| **Rust** | `rust/src/**` | `rust/src/**` (`mod tests`) + `rust/tests/**` | a port: same 50 tools, same argument names, same result shapes, same confirm / dry-run / locator / gate semantics |
+| **Rust** | `rust/src/**` | `rust/src/**` (`mod tests`) + `rust/tests/**` | a port: same 57 tools, same argument names, same result shapes, same confirm / dry-run / locator / gate semantics |
 
 They read the same OAuth client and write the same token file, so authenticating one authenticates
 the other. That is convenient and it is also a hazard: it means a Rust defect is reachable by
@@ -63,9 +63,9 @@ A plan that pretends it drove the implementation is worth less than one that adm
 
 | | Measured |
 |---|---|
-| Rust | `cargo test` on a Unix host: **474 passed, 3 ignored** (462 library tests + 9 server integration tests + 3 credential-free live-harness companions; the 3 ignored are the live harnesses). A few sandbox checks are `#[cfg(unix)]`, so a Windows run counts fewer. `cargo clippy --all-targets` and `cargo fmt --check` clean. |
-| Python | `uv run pytest -q`: **308 passed, 12 skipped** (the skipped tests are the live locator, Calendar and Slides harnesses, latched off). |
-| Cross-implementation | `scripts/diff_tool_surface.py`: green at **50/50** tools. |
+| Rust | `cargo test` on a Unix host: **511 passed, 3 ignored** (499 library tests + 9 server integration tests + 3 credential-free live-harness companions; the 3 ignored are the live harnesses). A few sandbox checks are `#[cfg(unix)]`, so a Windows run counts fewer. `cargo clippy --all-targets` and `cargo fmt --check` clean. |
+| Python | `uv run pytest -q`: **345 passed, 13 skipped** (the skipped tests are the live locator, Calendar and Slides harnesses, latched off). |
+| Cross-implementation | `scripts/diff_tool_surface.py`: green at **57/57** tools. |
 | Live credentialed | Docs `L1`–`L10`: Python 2026-08-06 (10 passed); Rust 2026-08-07 (10 passed, 11.6 s). Sheets `S1`–`S11`: Rust 2026-08-07 (11 passed, 15.3 s); **Python has never had a Sheets live run.** Calendar `C1`–`C12`: Python 2026-09-08 (2 tests passed, 9.48 s); Rust 2026-09-08 (1 live test passed, 7.08 s). |
 
 ---
@@ -542,7 +542,7 @@ What the MCP client is actually told, and what happens to the arguments it sends
 
 | # | Claim | Rust | Python |
 |---|---|---|---|
-| SRF-1 | All **50** tools register, with unique names and non-empty descriptions | `server_integration.rs::every_tool_is_registered_with_the_right_annotations` (asserts `tools.len() == 50`), `tools::tests::every_tool_forbids_unknown_arguments_and_names_itself` | `test_server_integration.py::test_registered_tools_and_annotations` (`len(by_name) == 50`) |
+| SRF-1 | All **57** tools register, with unique names and non-empty descriptions | `server_integration.rs::every_tool_is_registered_with_the_right_annotations` (asserts `tools.len() == 57`), `tools::tests::every_tool_forbids_unknown_arguments_and_names_itself` | `test_server_integration.py::test_registered_tools_and_annotations` (`len(by_name) == 57`) |
 | SRF-2 | The read-only and destructive sets are the Python sets **verbatim**, are disjoint, and every name in them is actually registered — set membership *is* the contract, since it is what every client is told | `server::tests::the_annotated_sets_are_the_python_sets_verbatim` | `test_registered_tools_and_annotations` (representatives only) |
 | SRF-3 | Read-only tools carry `readOnlyHint` and leave `destructiveHint` **unset** — a read cannot destroy anything, so claiming `false` would be a claim the Python never made; destructive tools carry the inverse triple | `server::tests::every_read_only_tool_is_annotated_as_such`, `every_destructive_tool_carries_the_destructive_hint` | representatives only |
 | SRF-4 | Additive tools are writes but not destructive — and `read_full_sheet` is in that set, **not** in read-only, because it spills a local file | `server::tests::additive_tools_are_writes_but_not_destructive` | — |
@@ -552,7 +552,7 @@ What the MCP client is actually told, and what happens to the arguments it sends
 | SRF-8 | An unknown argument is **rejected**, not dropped, on the registered path | `server_integration.rs::an_unknown_argument_is_rejected_rather_than_dropped`, `args::tests::unknown_arguments_are_rejected_rather_than_dropped` | `test_unknown_kwarg_rejected_on_registered_path`, `test_unknown_kwarg_rejected_on_new_tools` |
 | SRF-9 | Argument coercion reproduces **both** of FastMCP's layers, not just the strict one: a list sent as a JSON string is re-parsed, a boolean sent as `"true"` is coerced, an integral float counts as an integer, an explicit `null` reads as the documented default — while a word that is not a boolean is still rejected, a string that merely looks numeric is left alone, wrong types are reported with the argument name, missing required arguments say so, and `rows` must be a list of lists | `args::tests::a_list_argument_sent_as_a_json_string_is_re_parsed`, `booleans_and_integers_accept_the_spellings_pydantic_coerced`, `integral_floats_count_as_integers`, `explicit_null_reads_as_the_documented_default`, `a_word_that_is_not_a_boolean_is_still_rejected`, `a_string_that_merely_looks_numeric_is_left_alone`, `wrong_types_are_reported_with_the_argument_name`, `missing_required_arguments_say_so`, `rows_must_be_a_list_of_lists` | n/a — pydantic's own behaviour, which the Rust tests encode |
 | SRF-10 | Tools are declared in the order the Python modules registered them, and each module's dispatch ignores names it does not own | `tools::{discovery,docs,sheets,files,calendar}::tests::*declared*order*` and each module's unrelated-name dispatch test | n/a |
-| SRF-11 | **Cross-language surface parity**: identical names, descriptions, argument names, argument **order**, required sets and defaults, and a schema that forbids unknown arguments | `scripts/diff_tool_surface.py` — reads the Python signatures and docstrings out of the AST (no import, no credentials), starts the Rust binary, asks it for `tools/list` over stdio, and diffs. Exits non-zero on any mismatch. **Green at 50/50.** | same script |
+| SRF-11 | **Cross-language surface parity**: identical names, descriptions, argument names, argument **order**, required sets and defaults, and a schema that forbids unknown arguments | `scripts/diff_tool_surface.py` — reads the Python signatures and docstrings out of the AST (no import, no credentials), starts the Rust binary, asks it for `tools/list` over stdio, and diffs. Exits non-zero on any mismatch. **Green at 57/57.** | same script |
 | SRF-12 | An impact preview names the action and never claims success | `guard::tests::a_preview_names_the_action_and_never_claims_success` | `test_guard.py::test_preview_shape` |
 | SRF-13 | The locator edit tools are registered destructive, and the insert tools expose their locator parameters | see `LOC-36` | see `LOC-36` |
 
@@ -624,6 +624,38 @@ tools are covered by `SRF-1`, `SRF-11` and the annotation assertions in both ser
 tests. Each of `SLD-4`, `SLD-7`, `SLD-11`, `SLD-13`, `SLD-15` (the notify gate), `SLD-16` (assignee sent, mention prefix, `assigned_to` from the reply) and `SLD-18` (thread-to-slide matching) was mutation-checked in both
 languages: the line it covers was broken and the named test failed.
 
+### 4.16 Slides elements — 14 checks
+
+The element tools (`create_shape`, `move_resize_element`, `delete_element`, `edit_slide_table`,
+`format_slide_element`, `insert_image`, `insert_sheets_chart`) and `read_presentation`'s
+`geometry`/`page_size`. Python tests are in `tests/test_slides_elements.py`, Rust tests in
+`slides_elements::tests` (`rust/src/tools/slides_elements.rs`), same fixture deck and same test
+names. Geometry is in points; the fixture stores sizes and transforms in EMU with a scale folded in,
+the way Slides reports them, so a unit or scale slip shows up as a wrong number.
+
+| # | Claim | Rust | Python |
+|---|---|---|---|
+| SLE-1 | `geometry=true` renders each top-level element's top-left and **visual** size (intrinsic size times scale) in points, flags rotation, gives a group no size, and `page_size` is the slide size in points; without it the content is unchanged | `read_presentation_geometry_reports_points_and_the_page_size`, `geometry_absorbs_the_scale_rounding_slides_applies_to_created_elements`, `read_presentation_without_geometry_is_unchanged` | same names, `test_` prefix |
+| SLE-2 | `create_shape` creates the shape under a client-chosen id and writes its text to that id in the **same** batch, pinned to the read revision; no text sends only the create; bad geometry, shape type or slide is refused before writing; dry-run does not write | `create_shape_creates_and_fills_the_same_new_id_in_one_pinned_batch`, `create_shape_without_text_sends_only_the_create`, `create_shape_validates_before_writing` | same names |
+| SLE-3 | Moving keeps the scale and converts the untouched coordinate from EMU to points; resizing sets the scale to requested size over **intrinsic** size; a rotated element can still be moved | `moving_keeps_the_scale_and_the_untouched_coordinate`, `resizing_rescales_the_intrinsic_size_to_the_requested_visual_size`, `a_rotated_element_can_still_be_moved` | same names |
+| SLE-4 | `move_resize_element` refuses to resize a rotated element, a table or a group, to move a group member on its own, a call with nothing to change, and a slide id; dry-run reports before/after without writing | `move_resize_refuses_what_it_cannot_do_safely`, `move_resize_dry_run_reports_without_writing` | same names |
+| SLE-5 | `delete_element` previews kind, element count (a group's children included) and text, deletes nothing unconfirmed, then deletes only that id under the read revision; a slide id is refused | `delete_element_gates_with_a_preview_then_deletes_only_that_element`, `deleting_a_group_previews_its_children`, `delete_element_refuses_a_slide_id` | same names |
+| SLE-6 | Inserting rows/columns goes above the row/column it displaces, or below the last to append; index and the 1-20 count are validated | `insert_rows_goes_above_the_row_it_displaces_or_below_the_last_to_append`, `insert_validates_index_and_count` | same names |
+| SLE-7 | Deleting rows/columns that hold text is gated (empty ones are not) and sends the **same** index once per row; a delete crossing a merged cell, or of every row/column, is refused | `deleting_rows_with_text_gates_then_deletes_the_same_index_once_per_row`, `deleting_an_empty_row_or_column_needs_no_confirm`, `delete_refuses_merged_cells_and_deleting_the_whole_table` | same names |
+| SLE-8 | Merging is gated only when it would join two or more cells' text and sends the exact block; unmerging defaults to the merged cell's own span and refuses an unmerged cell | `merge_gates_when_it_would_join_text_and_sends_the_block`, `merging_cells_with_at_most_one_text_needs_no_confirm`, `unmerge_defaults_to_the_merged_cells_own_span` | same names |
+| SLE-9 | Column width targets one column (reporting its old width) or all, with Slides' 32 pt minimum; unknown actions, arguments the action does not take, and non-tables are refused | `set_column_width_targets_one_column_or_all_and_enforces_the_minimum`, `edit_slide_table_rejects_unknown_actions_stray_arguments_and_non_tables` | same names |
+| SLE-10 | Formatting a shape sends one `updateTextStyle` over `ALL` with exactly the requested fields in the mask; alignment and fill send `updateParagraphStyle` and `updateShapeProperties` | `formatting_a_shape_styles_all_its_text_with_an_exact_field_mask`, `alignment_and_fill_send_paragraph_and_shape_updates` | same names |
+| SLE-11 | `match` styles each occurrence at **UTF-16** indexes (an emoji before the second occurrence shifts it by two) | `match_styles_each_occurrence_at_utf16_indexes` | same name |
+| SLE-12 | A table row is styled cell by cell and filled as one `tableRange`; empty cells are skipped for text but still filled; nothing-to-do, an empty shape, an unmatched phrase, a non-text element, a bad colour and `match` with only a fill are refused before writing; dry-run does not write | `a_table_row_is_styled_cell_by_cell_and_filled_as_one_range`, `empty_cells_are_skipped_for_text_but_still_filled`, `format_refuses_nothing_to_do`, `format_dry_run_does_not_write` | same names |
+| SLE-13 | Adding an image needs no confirm and sends the URL and box; replacing is gated and sends `replaceImage` with `CENTER_INSIDE`; exactly one of slide/replace, an image target, no box on replace, an http(s) scheme and the 2 KB limit are enforced before writing | `adding_an_image_needs_no_confirm_and_sends_the_url_and_box`, `replacing_an_image_gates_then_keeps_its_frame`, `insert_image_validates_the_target_and_url` | same names |
+| SLE-14 | A spreadsheet's lone chart is picked and inserted `LINKED`; with several, or an unknown `chart_id`, the error lists them instead of guessing; replacing is gated, then creates the chart with the old element's size and transform and deletes the old element in one batch | `a_lone_chart_is_picked_and_inserted_linked`, `several_charts_without_chart_id_are_listed_instead_of_guessed`, `replacing_with_a_chart_gates_then_takes_the_frame_and_deletes_the_old_element` | same names |
+
+Mutation-checked in both languages (the covered line broken, the named test seen to fail, then
+restored): the scale in `SLE-1`'s geometry, `SLE-2`'s revision pin, `SLE-3`'s rescale, `SLE-6`'s
+append-below, `SLE-7`'s text gate and merge-crossing check, `SLE-8`'s merge gate, `SLE-11`'s UTF-16
+count, `SLE-12`'s fill range and `SLE-14`'s delete of the replaced element. In Python only:
+`SLE-1`'s EMU conversion, `SLE-4`'s table-resize refusal and `SLE-13`'s URL scheme check.
+
 ### Check counts
 
 | Section | Checks |
@@ -643,12 +675,13 @@ languages: the line it covers was broken and the named test failed.
 | 4.13 Registered tool surface | 13 |
 | 4.14 Calendar | 21 |
 | 4.15 Slides | 18 |
-| **Offline total** | **249** |
+| 4.16 Slides elements | 14 |
+| **Offline total** | **263** |
 | 5.1 Live Docs (`L1`–`L10`) | 10 |
 | 5.2 Live Sheets (`S1`–`S11`) | 11 |
 | 5.3 Live Calendar (`C1`–`C12`) | 12 |
-| 5.4 Live Slides (`SL1`–`SL14`) | 14 |
-| **Total** | **296** |
+| 5.4 Live Slides (`SL1`–`SL22`) | 22 |
+| **Total** | **318** |
 
 ---
 
@@ -792,7 +825,7 @@ series in teardown (including after a Rust panic). No existing calendar or event
 These checks intentionally keep attendee mail disabled. They verify `send_updates=none` against
 Google but do not send real notifications merely to prove that `externalOnly`/`all` sends them.
 
-### 5.4 Slides — `SL1`–`SL14`
+### 5.4 Slides — `SL1`–`SL22`
 
     # Python (the folder must be one you may write to; the id is read from the environment)
     GDRIVE_MCP_LIVE=1 GDRIVE_MCP_LIVE_FOLDER=<folder id> uv run pytest tests/test_live_slides.py -v -s
@@ -819,6 +852,22 @@ not call `create_presentation`, which writes to the My Drive root.
 | SL12 | Assigned comment | the preview posts nothing; confirmed, Slides returns the assignee, `read_presentation` shows `-> assigned to`, and **Drive's** comments API reports the same `assigneeEmailAddress` and `mentionedEmailAddresses` (the signed-in user's own address only) | passed Python, 2026-10-13 |
 | SL13 | Element-pinned comment | a comment on a shape is listed under its slide | passed Python, 2026-10-13 |
 | SL14 | Name instead of email | refused and nothing posted | passed Python, 2026-10-13 |
+| SL15 | `create_shape` | `read_presentation(geometry=true)` shows the new box at the requested position and size | passed Python and Rust, 2026-12-09 |
+| SL16 | `move_resize_element` | the read-back geometry is the new position and size | passed Python and Rust, 2026-12-09 |
+| SL17 | `format_slide_element` | only the matched phrase is bold at 18 pt, and the shape's fill is the requested colour | passed Python and Rust, 2026-12-09 |
+| SL18 | `edit_slide_table` | append a row, merge then unmerge, set a column to 150 pt (read back), and an unconfirmed delete of a row with text writes nothing | passed Python and Rust, 2026-12-09 |
+| SL19 | `set_shape_text` on a styled cell | after formatting a cell bold, 20 pt and blue, replacing its text keeps bold and 20 pt. Asserted last, with the observed style printed first | passed Python and Rust, 2026-12-09 |
+| SL20 | `delete_element` | the preview leaves the element; confirmed, it is gone | passed Python and Rust, 2026-12-09 |
+| SL21 | `insert_image` | an image from a public Google URL lands; the replace preview writes nothing; confirmed, `sourceUrl` is the new URL | passed Python and Rust, 2026-12-09 |
+| SL22 | `insert_sheets_chart` | a chart from a scratch spreadsheet lands linked to that spreadsheet; swapping it in for the image is gated, then removes the image | passed Python and Rust, 2026-12-09 |
+
+`SL15`–`SL22` are a second test with its own scratch deck (and, for `SL22`, a scratch spreadsheet in
+the same folder, also deleted in `finally`). **Passed on 2026-12-09 in both languages**, in a
+throwaway folder deleted afterwards: Python through the harness above (1 live test, 18.83 s), and
+Rust **end to end through the release binary over MCP stdio** (`tools/call` for every step, state
+read back through the Slides API). There is still no committed Rust Slides harness; the Rust run used
+an uncommitted driver that repeats the same eight checks. The first Python runs failed `SL15` and
+`SL17`, which is how findings 14 and 15 below were found.
 
 ---
 
@@ -901,6 +950,21 @@ a future change does not have to rediscover them — or, worse, contradict them 
     `DEFAULT_FOR_CURRENT_ACCESS`. The bundled Python client rejects the parameter, so the Python
     client is now built from the live discovery document (`static_discovery=False`). Found because
     the first `SL11` run failed. *(2026-10-13, live.)*
+14. **Slides rewrites a created element's size into a fixed base plus a rounded scale.** `createShape`
+    with a 200 x 50 pt size comes back as `size` 3,000,000 x 3,000,000 EMU with `scaleX` 0.8467 and
+    `scaleY` 0.2117: four-decimal scales, so the visual size reads back as 200.008 x 50.008 pt (and
+    100 pt as 99.992). The error is at most about 0.012 pt. `read_presentation(geometry=true)`
+    therefore shows one decimal, which absorbs it; pinned offline by
+    `geometry_absorbs_the_scale_rounding_slides_applies_to_created_elements`. Found because the first
+    `SL15` run printed `200.01x50.01pt`. *(2026-12-09, live.)*
+15. **A text-style range ending at a paragraph's end is widened over its newline.** Bolding the last
+    word `box` of `Acme box` left a run `box\n` bold, as `updateTextStyle`'s reference allows ("may be
+    extended to include adjacent newlines"). The visible text is styled exactly as asked; only a
+    check comparing run contents sees it. *(2026-12-09, live.)*
+16. **Replacing a table cell's text keeps the cell's text style.** After a cell was set to bold,
+    20 pt and `#0000cc`, `set_shape_text` (`deleteText ALL` then `insertText` at 0) left the new text
+    bold, 20 pt and blue (`SL19`). So the delete-then-insert order needs no style replay.
+    *(2026-12-09, live, both languages.)*
 
 ---
 
@@ -1045,6 +1109,19 @@ My Drive root, so the harness avoids it; `SLD-14` pins the request against a stu
 `add_slide_comment` and comment rendering have likewise not run live (`SL11`–`SL14` are Python only). The
 `insertComment` API is newly published (discovery revision 20261007); the live runs used one Workspace
 account, and Google's help says assignment needs a work or school account.
+
+**The Slides element tools ran live once, on one account, on simple content.** `SL15`–`SL22`
+passed in both languages on 2026-12-09, but each covers one happy path: a single text box, a 2x2
+table, one public PNG, one column chart. Rotated or grouped elements, merged cells meeting a
+delete, private image URLs and multi-chart spreadsheets are pinned offline only (`SLE-4`, `SLE-7`,
+`SLE-13`, `SLE-14`). `SL19` showed a cell's style survives `set_shape_text` for a cell styled
+uniformly; a cell with mixed run styles was not tried. Resizing a table through its transform is
+refused rather than guessed at, since the API reference does not say how Slides treats it.
+
+**Slide layout, theme and cross-deck copy are not offered because the Slides API cannot do them.**
+In the discovery document (revision 20260408) `layoutObjectId` and `masterObjectId` are read-only,
+`updateSlideProperties` covers only `isSkipped`, the only theme-level write is the master's 12-colour
+`colorScheme` via `updatePageProperties`, and `duplicateObject` copies only within one presentation.
 
 **`import_excel_as_sheet` has not been run against Google.** `FIL-26`–`FIL-29` prove the request we
 build (target `mimeType` set, Excel source type, sandbox containment) against a stub. That Drive
@@ -1207,13 +1284,14 @@ Checked where a test or a recorded run backs the box. Unchecked where work is ge
 - [x] `SBX-1`–`SBX-6` (sandbox and retention) present in `rust/src/localfs.rs` and `tests/test_localfs.py`
 - [x] `AUD-1`–`AUD-6`, `GAT-1`–`GAT-7`, `REQ-1`–`REQ-6`, `SRF-1`–`SRF-13` present in `rust/src/{audit,gating,clients,auth,config,error,server,guard,args}.rs`, `rust/src/tools/mod.rs`, `rust/tests/server_integration.rs`, `tests/test_audit.py`, `tests/test_gating.py`, `tests/test_guard.py`, `tests/test_server_integration.py`
 - [x] `CAL-1`–`CAL-21` (Calendar reads, mutations, OAuth, concurrency and privacy) present in `rust/src/tools/calendar.rs`, `rust/src/clients.rs`, `rust/src/auth.rs`, `tests/test_calendar.py`, and both live harnesses
+- [x] `SLE-1`–`SLE-14` (Slides elements) present in `rust/src/tools/slides_elements.rs` and `tests/test_slides_elements.py`
 
 **Suite health**
 
-- [x] `uv run pytest -q` green — 308 passed, 12 skipped
-- [x] `cargo test --manifest-path rust/Cargo.toml` green — 474 passed, 3 ignored
+- [x] `uv run pytest -q` green — 345 passed, 13 skipped
+- [x] `cargo test --manifest-path rust/Cargo.toml` green — 511 passed, 3 ignored
 - [x] `cargo clippy --all-targets` and `cargo fmt --check` clean
-- [x] `scripts/diff_tool_surface.py` green at 50/50 against a release binary
+- [x] `scripts/diff_tool_surface.py` green at 57/57 against a release binary
 
 **Live runs**
 
@@ -1228,6 +1306,10 @@ Checked where a test or a recorded run backs the box. Unchecked where work is ge
 - [x] `C1`–`C12` against a live scratch Calendar event, **Python and Rust** — Python 2 tests passed
       in 9.48 s and Rust 1 live test passed in 7.08 s, 2026-09-08; incremental Calendar re-consent
       succeeded and both scratch series were deleted
+- [x] `SL15`–`SL22` (Slides element tools, including whether `set_shape_text` keeps a styled cell's
+      formatting) against a throwaway deck — **Python** 1 test passed in 18.83 s, and **Rust**
+      through the release binary over MCP stdio, all eight passed, 2026-12-09; all scratch files
+      and the folder were deleted
 
 **Defects**
 

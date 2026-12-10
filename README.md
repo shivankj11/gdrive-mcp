@@ -4,7 +4,7 @@ A read/write MCP for Google Drive, Docs, Sheets, Slides & Calendar that fixes wh
 
 > Conventions: Drive/Docs/Sheets/Slides tools take their target as **`item`** (a URL or ID); Calendar tools use explicit `calendar_id`/`event_id` arguments. Unknown args are rejected; destructive tools (ᶜ) return an impact preview unless called with `confirm=true`.
 >
-> **Dry-run (edit-only):** the edit tools for *existing* files — `append_text`, `insert_text`, `insert_table`, `delete_text`, `replace_text`, `write_sheet`, `append_rows`, `format_cells`, `clear_range`, `delete_rows`, and the Slides edit tools (`add_slide`, `duplicate_slide`, `move_slide`, `delete_slide`, `replace_slide_text`, `set_shape_text`, `set_speaker_notes`, `add_slide_comment`) — plus all Calendar mutation tools accept `dry_run=true`, returning a predicted before/after **without writing** (client-side; `write_sheet` shows formula cells literally, so Google's recalculation isn't simulated, and Docs `insert_text` reports the insertion point rather than a merged string). Dry-runs are still subject to the verification gate.
+> **Dry-run (edit-only):** the edit tools for *existing* files — `append_text`, `insert_text`, `insert_table`, `delete_text`, `replace_text`, `write_sheet`, `append_rows`, `format_cells`, `clear_range`, `delete_rows`, and the Slides edit tools (`add_slide`, `duplicate_slide`, `move_slide`, `delete_slide`, `replace_slide_text`, `set_shape_text`, `set_speaker_notes`, `add_slide_comment`, `create_shape`, `move_resize_element`, `delete_element`, `edit_slide_table`, `format_slide_element`, `insert_image`, `insert_sheets_chart`) — plus all Calendar mutation tools accept `dry_run=true`, returning a predicted before/after **without writing** (client-side; `write_sheet` shows formula cells literally, so Google's recalculation isn't simulated, and Docs `insert_text` reports the insertion point rather than a merged string). Dry-runs are still subject to the verification gate.
 >
 > **Editing a Doc by content, not by offset:** `delete_text`/`replace_text` (and `insert_text`/`insert_table`'s `after`/`before`) locate their target with a **locator** — `match` (a literal, case-sensitive substring lying within one paragraph) or `section` (a heading's exact text, covering that heading and everything under it up to the next heading of the same or higher level). Character offsets into `read_document`'s content are **not** valid Docs indexes: that content is rendered markdown (heading prefixes, synthesized table delimiter rows, escaped pipes) and does not align with the document's UTF-16 index space. The server resolves locators against the API's own element offsets instead, so anchors are always valid — and for block content they land on a paragraph boundary by construction. Each `read_document` `outline` entry also carries real `start`/`end` offsets, plus a `revision_id`; locator writes pin that revision, so a concurrent edit makes the write **fail** rather than land on shifted text.
 >
@@ -50,7 +50,7 @@ A read/write MCP for Google Drive, Docs, Sheets, Slides & Calendar that fixes wh
 - **`delete_rows`**ᶜ — delete N rows from a tab.
 
 **Slides**
-- **`read_presentation`** — read a deck as text in bounded chunks: each slide's `id` and layout, every element's `id`, type and text (tables cell by cell), speaker notes and comment threads (status, author, assignee, replies), plus an `outline`, the deck's `layouts` and `revision_id`; `slide` reads just one.
+- **`read_presentation`** — read a deck as text in bounded chunks: each slide's `id` and layout, every element's `id`, type and text (tables cell by cell), speaker notes and comment threads (status, author, assignee, replies), plus an `outline`, the deck's `layouts`, `page_size` (points) and `revision_id`; `slide` reads just one, and `geometry=true` adds each element's position and size in points.
 - **`create_presentation`** — create a new deck (in My Drive root).
 - **`add_slide`** — add a slide from a predefined layout or one of the deck's own layouts (by id or name), at a `position`, optionally filling its title and body placeholders.
 - **`duplicate_slide`** — copy a slide, placed right after the original.
@@ -60,8 +60,15 @@ A read/write MCP for Google Drive, Docs, Sheets, Slides & Calendar that fixes wh
 - **`set_shape_text`**ᶜ — set the whole text of one shape, placeholder or table cell (`row`/`column`), by element `id`; gated only when it overwrites existing text.
 - **`set_speaker_notes`**ᶜ — set a slide's speaker notes; gated only when it overwrites existing notes.
 - **`add_slide_comment`**ᶜ — comment on a slide (or pin it to one element), optionally **assigned** to someone (the editor's "Assign to") and/or @mentioning people. Assignees and mentions must be **email addresses** — a name like `@Sam` can't be resolved to an account. Assigning or mentioning emails the person, so it previews unless called with `confirm=true`; a plain comment needs no confirmation. Uses the Slides API's `insertComment`, which the Drive comments API cannot substitute for: Drive-API comments are never assigned or anchored to a slide.
+- **`create_shape`** — add a text box or any Slides shape type (rectangle, ellipse, arrow...) at an `x`/`y`/`width`/`height` in points, optionally with text. Creates and fills it in one batch.
+- **`move_resize_element`** — move and/or resize one element by id. Rotated elements can be moved but not resized, tables are moved but sized by column width, and group members move with their group.
+- **`delete_element`**ᶜ — delete one element (shape, table, image, chart, line or group); the preview shows its kind and text.
+- **`edit_slide_table`**ᶜ — insert or delete rows and columns, merge or unmerge cells, set column widths. Gated only when it would delete text or join the text of merged cells; refuses deletes that cross a merged cell.
+- **`format_slide_element`** — bold/italic/underline, font, size, colour and paragraph alignment for a shape's text (or just the occurrences of a `match`), plus background fill; on a table, one cell, a row, a column or every cell.
+- **`insert_image`**ᶜ — add an image from a public URL, or replace an existing image's picture inside its frame (gated).
+- **`insert_sheets_chart`**ᶜ — add a chart from a Google Sheet, linked or as a static picture, or put one in an existing element's place (gated, deletes that element). With one chart in the sheet `chart_id` can be left out; otherwise the error lists them.
 
-Slides are addressed by a 1-based number (as a string, e.g. `"3"`) or by the stable object `id` from `read_presentation` — prefer ids, since numbers shift as slides are added, moved or deleted. Edits that resolve against a read pin that deck's `revisionId`, so a concurrent edit makes the write fail rather than land on the wrong content.
+Slides are addressed by a 1-based number (as a string, e.g. `"3"`) or by the stable object `id` from `read_presentation` — prefer ids, since numbers shift as slides are added, moved or deleted. Edits that resolve against a read pin that deck's `revisionId`, so a concurrent edit makes the write fail rather than land on the wrong content. Element geometry is in points from the slide's top-left. The Slides API has no request to change a slide's layout, apply a theme, or copy a slide in from another deck, so none of those is offered.
 
 **Calendar**
 - **`list_calendars`** — list subscribed calendars with time zone, access role, and pagination.
@@ -127,7 +134,7 @@ claude mcp add gdrive -- uv run --directory /path/to/gdrive-mcp gdrive-mcp serve
 
 ## Rust implementation (`rust/`)
 
-`rust/` holds a second, self-contained implementation of the same server — same 50 tools, same
+`rust/` holds a second, self-contained implementation of the same server — same 57 tools, same
 argument names, same result shapes, same confirm/dry-run/locator/gate semantics — as a single
 static binary with no Python runtime. The two are interchangeable: they read the **same**
 `~/.config/gdrive-mcp/oauth_client.json` and write the **same** `token.json` (byte-compatible with
